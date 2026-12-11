@@ -1,55 +1,121 @@
 # Hold
 
-A tool to track multiple git repositories in a single interface.
-Hold reads directly from local `.git` folders — no network, no daemons,
-just raw git data.
+A local-first tool for tracking multiple git repositories in one interface.
+Hold keeps a registry of local project repos, parses their `.git` folders
+directly, and reports their state: dirty working tree, unpushed commits,
+stashes, branches and more. No network, no daemons required.
 
-## Decisions
+## Status
 
-### Tech Stack
-- **Backend:** Odin + laytan/odin-http (HTTP/1.1 server)
-- **Frontend:** Astro (SSR) + vanilla HTML/CSS/JS
-- **Git data:** Custom `.git` parser (no libgit2, no git CLI)
-- **Deployment:** Separately deployable frontend and backend
+Early development. v0.0.5 is the first complete CLI release; TUI and web UI
+come later.
 
-### Architecture
-- Split panel layout: sidebar (repo list) + content area
-- Backend serves JSON API, frontend fetches via HTTP
-- CORS enabled for cross-origin deployment
+## Architecture
 
-### Repo Management
-- Repos identified by folder name
-- Added by path via backend-powered directory browser
-- Config persistence: both backend config file AND frontend API
+One Go binary plays every role:
 
-### Git Data
-- Reads only from local `.git` folders
-- Everything `.git` provides is a reviewable metric
+```
+hold                              # TUI (reserved for later; prints help for now)
+hold add|rm|ls|status|serve ...    # CLI
+hold serve                        # local HTTP API backend
+```
 
-## API Endpoints
+- **Backend:** Go HTTP server (`hold serve`). It owns the repository registry
+  and does all parsing. CLI, TUI and web UI are thin clients of the same API.
+- **CLI:** the first presentation layer. It auto-spawns the backend on demand
+  (`--no-spawn` / `HOLD_NO_SPAWN=1` disables this, e.g. in Docker or CI).
+- **Git data:** a custom `.git` parser. No libgit2 and no git binary at
+  runtime; git is used only in tests to build fixture repositories.
+- **Registry:** `$XDG_CONFIG_HOME/hold/config.json` (override with
+  `HOLD_CONFIG`), written atomically. Repos are identified by a stable short ID
+  derived from their canonical path; the folder name is display-only.
+
+## CLI
+
+```
+hold add [path]                      # walk up to the nearest repo; confirm when no path is given
+hold rm <name> [--id <id>|--path <p>] # duplicate names → numbered path picker
+hold ls [repo] [--all]                # drill-down: repo → branch → commits (paginated)
+hold status [repo] [filters]          # filtered repo list, or file changes for one repo
+hold serve                           # run the backend in the foreground
+hold server status|stop|logs         # manage the auto-spawned backend
+```
+
+Global flags: `--json`, `--no-input`, `--addr`, `--config`.
+
+- `add` resolves the nearest `.git` (directory, worktree `.git` file, or bare
+  repo) and tracks the repository root. Already-tracked paths are a notice,
+  not an error.
+- `ls` navigates with index inputs (`1`, `2`, …), `b` to go back and `q` to
+  quit. Commits are paginated 20 per page. `--all` adds remote-tracking
+  branches to the branch list.
+- `status` filters the repo list with `--dirty`, `--ahead`, `--behind`,
+  `--no-upstream`, `--missing`, `--clean` (OR semantics). Given a repo, it
+  lists staged, unstaged, untracked and conflicted files instead.
+- Prompts appear only on a TTY. `--no-input` makes every command
+  non-interactive; `--json` is the stable machine-readable contract.
+- Repository discovery (`internal/scan`) is internal only: there is no
+  `scan` command.
+
+## API
 
 | Method | Route | Description |
 |--------|-------|-------------|
-| GET | /api/repos | List all repos with summary |
-| GET | /api/repos/:name | Repo detail |
-| GET | /api/repos/:name/changes | File changes |
-| GET | /api/repos/:name/log | Commit history |
-| GET | /api/repos/:name/branches | Branch list |
-| GET | /api/repos/:name/stashes | Stash list |
-| POST | /api/repos | Add repo |
-| DELETE | /api/repos/:name | Remove repo |
-| GET | /api/browse?path=... | Directory browser |
+| GET | `/api/health` | Backend liveness |
+| GET | `/api/repos` | List tracked repos with snapshots |
+| POST | `/api/repos` | Track a repo by path |
+| DELETE | `/api/repos/{id}` | Untrack a repo |
+| GET | `/api/repos/{id}` | Repo detail |
+| GET | `/api/repos/{id}/branches` | Branch list |
+| GET | `/api/repos/{id}/commits` | Commit history (`ref`, `page`, `per_page`) |
+| GET | `/api/repos/{id}/changes` | File changes |
 
-## .git Parsing
+## .git parsing
 
-Files parsed:
-- HEAD, refs/heads/*, packed-refs (current state)
-- config (remotes, branch tracking)
-- index (staged files)
-- objects/ (commits, trees, blobs)
-- objects/pack/ (packed objects)
-- logs/HEAD (reflog, stash info)
+Implemented in layers so each milestone is useful on its own:
 
-## Deferred 
-- Dashboard content and layout
-- Specific metrics displayed on overview
+1. gitdir discovery (`.git` directory or file, bare repos, worktree commondir)
+2. refs (HEAD, loose refs, packed-refs, symbolic refs) and config (INI)
+3. index (v2/v3/v4) and HEAD tree diff → staged changes and conflicts
+4. working-tree scan with ignore rules → unstaged, untracked, dirty state
+5. object database (loose objects and packfiles with deltas) → commit graph,
+   merge-base, ahead/behind ("unpushed")
+6. stash refs and in-progress operation markers (merge, rebase, cherry-pick)
+
+**v0 scope:** normal repositories, worktrees, packed refs/objects, ignore rules.
+**Out of scope (clear warnings instead):** shallow clones, submodule recursion,
+sparse checkouts, split index, SHA-256 object-format repos, replace refs.
+
+Correctness is guarded by differential tests: fixtures are real repositories
+created with git, and Hold's output is compared against
+`git status --porcelain=v2`, `git rev-list --count` and friends.
+
+## Milestones
+
+| Version | Scope |
+|---------|-------|
+| v0.0.1 | Server skeleton: config, registry, health/repos API, CLI `add`/`ls`/`rm`, auto-spawn |
+| v0.0.2 | Parser: gitdir discovery, refs, config, branch/upstream/HEAD snapshots |
+| v0.0.3 | Index, HEAD tree and working tree → dirty breakdown and conflicts |
+| v0.0.4 | Object database and commit graph → ahead/behind, stash, op markers; interactive drill-down |
+| v0.0.5 | Differential test suite, edge-case hardening, CI/CD, release artifacts, Docker image |
+
+## Development
+
+Requires Go 1.22+ (module targets the installed toolchain) and git for tests.
+
+```bash
+go run ./cmd/hold serve
+go run ./cmd/hold add .
+go run ./cmd/hold ls
+go test ./...
+go vet ./...
+```
+
+## CI/CD
+
+GitHub Actions. CI on pull requests runs formatting checks, vet, lint, tests
+(with race detector) and a build. Release on `v*` tags cross-compiles the
+binary matrix, publishes checksums and a GitHub Release, and pushes a
+container image to GHCR. Docker demonstration details are still being
+decided.
