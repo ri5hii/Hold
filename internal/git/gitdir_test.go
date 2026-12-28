@@ -109,8 +109,8 @@ func TestResolveDotGit(t *testing.T) {
 		if found {
 			t.Fatal("found = true, want false")
 		}
-		if !errors.Is(err, ErrNotRepository) {
-			t.Fatalf("error = %v, want ErrNotRepository", err)
+		if !errors.Is(err, ErrInvalidGitDir) {
+			t.Fatalf("error = %v, want ErrInvalidGitDir", err)
 		}
 	})
 }
@@ -183,8 +183,8 @@ func TestParseGitFile(t *testing.T) {
 				if err == nil {
 					t.Fatalf("parseGitFile() = %q, want error", got)
 				}
-				if !errors.Is(err, ErrNotRepository) {
-					t.Fatalf("error = %v, want ErrNotRepository", err)
+				if !errors.Is(err, ErrInvalidGitDir) {
+					t.Fatalf("error = %v, want ErrInvalidGitDir", err)
 				}
 				return
 			}
@@ -292,8 +292,8 @@ func TestResolve(t *testing.T) {
 		}
 
 		_, err := Resolve(root)
-		if !errors.Is(err, ErrNotRepository) {
-			t.Fatalf("error = %v, want ErrNotRepository", err)
+		if !errors.Is(err, ErrInvalidGitDir) {
+			t.Fatalf("error = %v, want ErrInvalidGitDir", err)
 		}
 	})
 
@@ -302,8 +302,26 @@ func TestResolve(t *testing.T) {
 		writeFile(t, filepath.Join(root, ".git"), "gitdir: does-not-exist\n")
 
 		_, err := Resolve(root)
-		if !errors.Is(err, ErrNotRepository) {
-			t.Fatalf("error = %v, want ErrNotRepository", err)
+		if !errors.Is(err, ErrInvalidGitDir) {
+			t.Fatalf("error = %v, want ErrInvalidGitDir", err)
+		}
+	})
+
+	t.Run("empty commondir", func(t *testing.T) {
+		tmp := t.TempDir()
+		main := filepath.Join(tmp, "main")
+		wt := filepath.Join(tmp, "wt")
+		mainGitDir := filepath.Join(main, ".git")
+		makeGitDir(t, mainGitDir)
+
+		wtGitDir := filepath.Join(mainGitDir, "worktrees", "wt")
+		writeFile(t, filepath.Join(wtGitDir, "HEAD"), "ref: refs/heads/wt\n")
+		writeFile(t, filepath.Join(wtGitDir, "commondir"), "\n")
+		writeFile(t, filepath.Join(wt, ".git"), "gitdir: ../main/.git/worktrees/wt\n")
+
+		_, err := Resolve(wt)
+		if !errors.Is(err, ErrInvalidGitDir) {
+			t.Fatalf("error = %v, want ErrInvalidGitDir", err)
 		}
 	})
 }

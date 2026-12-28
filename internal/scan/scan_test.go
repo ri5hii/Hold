@@ -258,4 +258,16 @@ func TestNearest(t *testing.T) {
 			t.Fatalf("error = %v, want git.ErrNotRepository", err)
 		}
 	})
+
+	t.Run("broken nested repo stops walkup", func(t *testing.T) {
+		root := t.TempDir()
+		makeRepo(t, root)
+		broken := filepath.Join(root, "broken")
+		writeFile(t, filepath.Join(broken, ".git"), "not a gitdir pointer\n")
+
+		_, err := Nearest(broken)
+		if !errors.Is(err, git.ErrInvalidGitDir) {
+			t.Fatalf("error = %v, want git.ErrInvalidGitDir", err)
+		}
+	})
 }

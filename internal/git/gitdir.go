@@ -31,7 +31,7 @@ func Resolve(root string) (Info, error) {
 				Bare:      true,
 			}, nil
 		} else {
-			return Info{}, fmt.Errorf("%w: %s", ErrNotRepository, root)
+			return Info{}, fmt.Errorf("%w: %s: no .git directory", ErrNotRepository, root)
 		}
 	}
 
@@ -81,13 +81,13 @@ func parseGitFile(path string) (string, error) {
 
 	content := strings.TrimSpace(string(data))
 	if content == "" {
-		return "", fmt.Errorf("%w: %s: empty .git file", ErrNotRepository, path)
+		return "", fmt.Errorf("%w: %s: empty .git file", ErrInvalidGitDir, path)
 	}
 
 	line, _, _ := strings.Cut(content, "\n")
 	target, found := strings.CutPrefix(strings.TrimSpace(line), "gitdir: ")
 	if !found {
-		return "", fmt.Errorf("%w: %s: missing `gitdir: ` prefix", ErrNotRepository, path)
+		return "", fmt.Errorf("%w: %s: missing `gitdir: ` prefix", ErrInvalidGitDir, path)
 	}
 
 	if !filepath.IsAbs(target) {
@@ -118,13 +118,26 @@ func isBareRepo(root string) bool {
 
 func validateGitDir(gitDir string) error {
 	meta, err := os.Stat(gitDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("%w: %s: gitdir does not exist", ErrInvalidGitDir, gitDir)
+	}
 	if err != nil {
-		return fmt.Errorf("%w: %s", ErrNotRepository, err)
+		return fmt.Errorf("stat %s: %w", gitDir, err)
+	}
+	if !meta.IsDir() {
+		return fmt.Errorf("%w: %s: gitdir is not a directory", ErrInvalidGitDir, gitDir)
 	}
 
-	meta, err = os.Stat(filepath.Join(gitDir, "HEAD"))
-	if err != nil || !meta.Mode().IsRegular() {
-		return fmt.Errorf("%w: no HEAD", ErrNotRepository)
+	headPath := filepath.Join(gitDir, "HEAD")
+	meta, err = os.Stat(headPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("%w: %s: missing HEAD", ErrInvalidGitDir, headPath)
+	}
+	if err != nil {
+		return fmt.Errorf("stat %s: %w", headPath, err)
+	}
+	if !meta.Mode().IsRegular() {
+		return fmt.Errorf("%w: %s: HEAD is not a regular file", ErrInvalidGitDir, headPath)
 	}
 
 	return nil
@@ -143,7 +156,7 @@ func resolveCommonDir(gitDir string) (string, error) {
 	line, _, _ := strings.Cut(string(data), "\n")
 	target := strings.TrimSpace(line)
 	if target == "" {
-		return gitDir, nil
+		return "", fmt.Errorf("%w: %s: empty commondir", ErrInvalidGitDir, path)
 	}
 
 	if !filepath.IsAbs(target) {
