@@ -1,3 +1,9 @@
+/*
+Package git reads HEAD and ref metadata from loose files and packed-refs.
+
+This file distinguishes symbolic and detached HEADs, parses packed-refs, and
+resolves loose or packed references, following symbolic ref chains safely.
+*/
 package git
 
 import (
@@ -19,6 +25,7 @@ type Head struct {
 	Detached bool
 }
 
+// Reads HEAD from the per-worktree gitdir and reports symbolic or detached state.
 func ReadHead(gitDir string) (Head, error) {
 	headPath := filepath.Join(gitDir, "HEAD")
 	data, err := os.ReadFile(headPath)
@@ -26,6 +33,7 @@ func ReadHead(gitDir string) (Head, error) {
 		return Head{}, fmt.Errorf("read %s: %w", headPath, err)
 	}
 
+	// HEAD is a single line: either a symbolic ref or a detached hash.
 	line, _, _ := strings.Cut(string(data), "\n")
 	line = strings.TrimSuffix(line, "\r")
 	if line == "" {
@@ -51,8 +59,10 @@ func ReadHead(gitDir string) (Head, error) {
 	}, nil
 }
 
+// Parses packed-refs into a ref-to-hash map, ignoring comments and peeled tags.
 func ReadPackedRefs(commonDir string) (map[string]string, error) {
 	packedPath := filepath.Join(commonDir, "packed-refs")
+	// A missing packed-refs file simply means there are no packed refs.
 	data, err := os.ReadFile(packedPath)
 	if errors.Is(err, os.ErrNotExist) {
 		return map[string]string{}, nil
@@ -62,6 +72,7 @@ func ReadPackedRefs(commonDir string) (map[string]string, error) {
 	}
 
 	refs := make(map[string]string)
+	// Skip comments, peeled lines, and blank lines.
 	for i, line := range strings.Split(string(data), "\n") {
 		line = strings.TrimSuffix(line, "\r")
 		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "^") {
@@ -69,6 +80,7 @@ func ReadPackedRefs(commonDir string) (map[string]string, error) {
 		}
 
 		fields := strings.Fields(line)
+		// Valid entries are a hash followed by the ref name.
 		if len(fields) != 2 {
 			return nil, fmt.Errorf("%w: %s: malformed line %d", ErrInvalidGitDir, packedPath, i+1)
 		}
@@ -81,15 +93,19 @@ func ReadPackedRefs(commonDir string) (map[string]string, error) {
 
 const maxSymrefDepth = 8
 
+// Resolves a ref to a hash, following symbolic refs and falling back to packed-refs.
 func ResolveRef(commonDir string, ref string) (string, error) {
 	return resolveRef(commonDir, ref, 0)
 }
 
+// Implements ResolveRef with a depth limit to catch symbolic ref cycles.
 func resolveRef(commonDir string, ref string, depth int) (string, error) {
+	// Stop runaway symbolic ref chains before reading another file.
 	if depth > maxSymrefDepth {
 		return "", fmt.Errorf("%w: %s: symbolic ref cycle or depth exceeded", ErrInvalidGitDir, ref)
 	}
 
+	// Loose refs take precedence over packed-refs.
 	refPath := filepath.Join(commonDir, ref)
 	data, err := os.ReadFile(refPath)
 	if err == nil {
@@ -99,6 +115,7 @@ func resolveRef(commonDir string, ref string, depth int) (string, error) {
 			return "", fmt.Errorf("%w: %s: empty ref", ErrInvalidGitDir, refPath)
 		}
 
+		// A symbolic loose ref points at another ref name.
 		target, ok := strings.CutPrefix(line, "ref: ")
 		if ok {
 			if target == "" {
@@ -109,6 +126,7 @@ func resolveRef(commonDir string, ref string, depth int) (string, error) {
 
 		return line, nil
 	}
+	// Only a missing loose file falls back to packed-refs.
 	if !errors.Is(err, os.ErrNotExist) {
 		return "", fmt.Errorf("read %s: %w", refPath, err)
 	}
@@ -118,6 +136,7 @@ func resolveRef(commonDir string, ref string, depth int) (string, error) {
 		return "", err
 	}
 
+	// An absent entry in both stores is a normal lookup miss.
 	hash, ok := packed[ref]
 	if !ok {
 		return "", fmt.Errorf("%w: %s: missing from loose refs and packed-refs", ErrRefNotFound, ref)

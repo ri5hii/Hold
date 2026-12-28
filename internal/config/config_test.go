@@ -1,3 +1,10 @@
+/*
+Package config_test exercises Hold's config path resolution, JSON loading, and
+atomic save behavior.
+
+The tests verify defaults, error handling, permissions, and round-trip
+persistence without assuming a particular user config directory.
+*/
 package config_test
 
 import (
@@ -14,6 +21,7 @@ import (
 	"github.com/ri5hii/hold/internal/registry"
 )
 
+// Verifies HOLD_CONFIG overrides the platform config directory and that UserConfigDir is used otherwise.
 func TestConfigPath(t *testing.T) {
 	t.Run("HOLD_CONFIG wins", func(t *testing.T) {
 		t.Setenv("HOLD_CONFIG", "/custom/hold.json")
@@ -48,6 +56,7 @@ func TestConfigPath(t *testing.T) {
 	})
 }
 
+// Checks that a missing config file yields defaults without creating the file.
 func TestLoadMissingFileReturnsDefault(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
 	t.Setenv("HOLD_CONFIG", path)
@@ -62,11 +71,13 @@ func TestLoadMissingFileReturnsDefault(t *testing.T) {
 	if len(got.Registry.Repos) != 0 {
 		t.Fatalf("Registry.Repos = %v, want empty", got.Registry.Repos)
 	}
+	// Loading must not create the config file as a side effect.
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("LoadConfig() must not create the file, Stat error = %v", err)
 	}
 }
 
+// Ensures a config file without an address falls back to the default bind address.
 func TestLoadFillsDefaultAddress(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
 	t.Setenv("HOLD_CONFIG", path)
@@ -84,6 +95,7 @@ func TestLoadFillsDefaultAddress(t *testing.T) {
 	}
 }
 
+// Verifies invalid JSON reports a parse error and leaves the file untouched.
 func TestLoadInvalidJSONKeepsFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
 	t.Setenv("HOLD_CONFIG", path)
@@ -101,6 +113,7 @@ func TestLoadInvalidJSONKeepsFile(t *testing.T) {
 		t.Fatalf("error %q does not mention config path %q", err, path)
 	}
 
+	// The corrupted file must remain byte-for-byte unchanged.
 	got, readErr := os.ReadFile(path)
 	if readErr != nil {
 		t.Fatal(readErr)
@@ -110,6 +123,7 @@ func TestLoadInvalidJSONKeepsFile(t *testing.T) {
 	}
 }
 
+// Confirms saving then loading preserves the full config and registry contents.
 func TestSaveLoadRoundTrip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "nested", "hold", "config.json")
 	t.Setenv("HOLD_CONFIG", path)
@@ -137,6 +151,7 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 	}
 }
 
+// Checks that a second save replaces the previously saved config.
 func TestSaveOverwritesExisting(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
 	t.Setenv("HOLD_CONFIG", path)
@@ -160,6 +175,7 @@ func TestSaveOverwritesExisting(t *testing.T) {
 	}
 }
 
+// Verifies private file/directory modes and that no temp files remain after saving.
 func TestSavePermissionsAndNoTempFiles(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("file modes are not meaningful on Windows")

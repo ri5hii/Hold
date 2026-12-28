@@ -1,3 +1,7 @@
+/*
+Package git tests cover HEAD parsing, packed-refs parsing, and ref resolution
+across loose refs, packed refs, symbolic chains, and malformed inputs.
+*/
 package git
 
 import (
@@ -7,6 +11,7 @@ import (
 	"testing"
 )
 
+// Checks symbolic, detached, CRLF, missing, and malformed HEAD files.
 func TestReadHead(t *testing.T) {
 	t.Run("symbolic ref", func(t *testing.T) {
 		gitDir := t.TempDir()
@@ -78,6 +83,7 @@ func TestReadHead(t *testing.T) {
 	})
 }
 
+// Verifies missing files, comment/peeled filtering, CRLF, and malformed packed-refs lines.
 func TestReadPackedRefs(t *testing.T) {
 	t.Run("missing packed-refs returns empty map", func(t *testing.T) {
 		refs, err := ReadPackedRefs(t.TempDir())
@@ -124,6 +130,7 @@ func TestReadPackedRefs(t *testing.T) {
 	})
 }
 
+// Covers loose and packed resolution, precedence, symbolic refs, cycles, and invalid ref files.
 func TestResolveRef(t *testing.T) {
 	t.Run("loose ref", func(t *testing.T) {
 		commonDir := t.TempDir()

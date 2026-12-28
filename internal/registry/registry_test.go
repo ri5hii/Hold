@@ -1,3 +1,7 @@
+/*
+Package registry tests cover stable ID generation and the in-memory operations
+used to add, remove, find, and deduplicate tracked repositories.
+*/
 package registry
 
 import (
@@ -5,6 +9,7 @@ import (
 	"time"
 )
 
+// Checks ID length, stability for the same path, and uniqueness for different paths.
 func TestNewID(t *testing.T) {
 	id1 := NewID("/data/projects/alpha")
 	id2 := NewID("/data/projects/alpha")
@@ -21,6 +26,7 @@ func TestNewID(t *testing.T) {
 	}
 }
 
+// Verifies adding a new repo populates its fields and duplicate paths return the existing entry.
 func TestAdd(t *testing.T) {
 	t.Run("new repo", func(t *testing.T) {
 		var r Registry
@@ -73,6 +79,7 @@ func TestAdd(t *testing.T) {
 	})
 }
 
+// Covers removal by ID, removal by path, and a missing identifier.
 func TestRemove(t *testing.T) {
 	t.Run("by id", func(t *testing.T) {
 		var r Registry
@@ -115,6 +122,7 @@ func TestRemove(t *testing.T) {
 			t.Fatal(err)
 		}
 
+		// A failed removal must leave the registry unchanged.
 		_, found := r.Remove("nope")
 		if found {
 			t.Fatal("found = true, want false")
@@ -125,6 +133,7 @@ func TestRemove(t *testing.T) {
 	})
 }
 
+// Ensures name lookup returns all matches in insertion order and handles no matches.
 func TestFindByName(t *testing.T) {
 	var r Registry
 	_, _, err := r.Add("/data/one/alpha")
@@ -148,12 +157,14 @@ func TestFindByName(t *testing.T) {
 		t.Fatalf("matches = %+v, want both alpha repos in order", matches)
 	}
 
+	// A missing name should return no entries.
 	none := r.FindByName("missing")
 	if len(none) != 0 {
 		t.Fatalf("len(none) = %d, want 0", len(none))
 	}
 }
 
+// Checks exact ID lookup for both a present and missing repo.
 func TestFindByID(t *testing.T) {
 	var r Registry
 	repo, _, err := r.Add("/data/projects/alpha")

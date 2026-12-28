@@ -1,3 +1,7 @@
+/*
+Package scan tests cover canonical path handling, strict repository resolution,
+and nearest-repository walk-up behavior, including symlinks and file inputs.
+*/
 package scan
 
 import (
@@ -9,6 +13,7 @@ import (
 	"github.com/ri5hii/hold/internal/git"
 )
 
+// Writes a test fixture file, creating parent directories as needed.
 func writeFile(t *testing.T, path, content string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -19,7 +24,7 @@ func writeFile(t *testing.T, path, content string) {
 	}
 }
 
-// makeRepo creates the minimum layout git.Resolve accepts for a normal repo.
+// Creates the minimum layout git.Resolve accepts for a normal repository.
 func makeRepo(t *testing.T, root string) {
 	t.Helper()
 	gitDir := filepath.Join(root, ".git")
@@ -29,6 +34,7 @@ func makeRepo(t *testing.T, root string) {
 	writeFile(t, filepath.Join(gitDir, "HEAD"), "ref: refs/heads/main\n")
 }
 
+// Resolves symlinks in an expected path so comparisons hold on systems with symlinked temp directories.
 func mustEvalSymlinks(t *testing.T, path string) string {
 	t.Helper()
 	resolved, err := filepath.EvalSymlinks(path)
@@ -38,6 +44,7 @@ func mustEvalSymlinks(t *testing.T, path string) string {
 	return resolved
 }
 
+// Verifies relative paths, final and intermediate symlinks, and missing-path errors.
 func TestCanonical(t *testing.T) {
 	t.Run("relative path becomes absolute", func(t *testing.T) {
 		base := t.TempDir()
@@ -106,10 +113,12 @@ func TestCanonical(t *testing.T) {
 	})
 }
 
+// Checks strict root resolution, rejection of files/subdirectories, symlink canonicalization, and missing paths.
 func TestResolve(t *testing.T) {
 	t.Run("repo root", func(t *testing.T) {
 		root := t.TempDir()
 		makeRepo(t, root)
+		// TempDir may itself contain symlinks, so compare against the resolved path.
 		canonicalRoot := mustEvalSymlinks(t, root)
 
 		got, err := Resolve(root)
@@ -178,6 +187,7 @@ func TestResolve(t *testing.T) {
 	})
 }
 
+// Covers walk-up from repo roots, nested directories, files, symlinks, outside paths, and broken nested repos.
 func TestNearest(t *testing.T) {
 	t.Run("from repo root", func(t *testing.T) {
 		root := t.TempDir()

@@ -1,3 +1,7 @@
+/*
+Package git tests exercise gitdir discovery and validation, including normal,
+bare, worktree, submodule-style, and malformed repository layouts.
+*/
 package git
 
 import (
@@ -7,6 +11,7 @@ import (
 	"testing"
 )
 
+// Writes a fixture file, creating any missing parent directories.
 func writeFile(t *testing.T, path, content string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -17,7 +22,7 @@ func writeFile(t *testing.T, path, content string) {
 	}
 }
 
-// makeGitDir lays out the minimum a gitdir needs to pass Resolve validation.
+// Creates the minimum gitdir layout needed to pass Resolve validation.
 func makeGitDir(t *testing.T, dir string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Join(dir, "objects"), 0o755); err != nil {
@@ -29,6 +34,7 @@ func makeGitDir(t *testing.T, dir string) {
 	writeFile(t, filepath.Join(dir, "HEAD"), "ref: refs/heads/main\n")
 }
 
+// Covers .git directories, missing entries, gitfile pointers, symlinks, and invalid gitfiles.
 func TestResolveDotGit(t *testing.T) {
 	t.Run("directory", func(t *testing.T) {
 		root := t.TempDir()
@@ -115,6 +121,7 @@ func TestResolveDotGit(t *testing.T) {
 	})
 }
 
+// Verifies gitfile parsing for relative/absolute targets, line endings, spaces, and invalid contents.
 func TestParseGitFile(t *testing.T) {
 	root := t.TempDir()
 	repo := filepath.Join(root, "repo")
@@ -174,6 +181,7 @@ func TestParseGitFile(t *testing.T) {
 		},
 	}
 
+	// Each case rewrites the same .git file and checks the parsed target or error.
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			writeFile(t, gitFile, tc.content)
@@ -198,6 +206,7 @@ func TestParseGitFile(t *testing.T) {
 	}
 }
 
+// Ensures an unreadable .git file returns an error.
 func TestParseGitFileReadError(t *testing.T) {
 	_, err := parseGitFile(filepath.Join(t.TempDir(), "missing"))
 	if err == nil {
@@ -205,6 +214,7 @@ func TestParseGitFileReadError(t *testing.T) {
 	}
 }
 
+// Checks full repository resolution for normal, bare, worktree, submodule, and broken layouts.
 func TestResolve(t *testing.T) {
 	t.Run("normal repository", func(t *testing.T) {
 		root := t.TempDir()
@@ -235,6 +245,7 @@ func TestResolve(t *testing.T) {
 		}
 	})
 
+	// Linked worktrees point .git at worktrees/<name> and store shared data via commondir.
 	t.Run("worktree", func(t *testing.T) {
 		tmp := t.TempDir()
 		main := filepath.Join(tmp, "main")
@@ -257,6 +268,7 @@ func TestResolve(t *testing.T) {
 		}
 	})
 
+	// A submodule gitfile has no commondir, so the module gitdir is also common.
 	t.Run("submodule style gitfile has no commondir", func(t *testing.T) {
 		tmp := t.TempDir()
 		main := filepath.Join(tmp, "main")
