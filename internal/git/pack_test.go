@@ -239,11 +239,11 @@ func TestReadPackObjectMalformed(t *testing.T) {
 			content: append(encodePackTestEntryHeader(5, 0), compressTestObject(t, nil)...),
 		},
 		{
-			name:    "ofs delta unsupported",
+			name:    "ofs delta missing base offset",
 			content: append(encodePackTestEntryHeader(packTypeOfsDelta, 0), compressTestObject(t, nil)...),
 		},
 		{
-			name:    "ref delta unsupported",
+			name:    "ref delta missing base oid",
 			content: append(encodePackTestEntryHeader(packTypeRefDelta, 0), compressTestObject(t, nil)...),
 		},
 	}

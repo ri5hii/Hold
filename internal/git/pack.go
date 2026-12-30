@@ -1,8 +1,8 @@
 /*
 Package git reads Git packfiles without invoking the git binary.
 
-This file validates PACK headers and decodes non-delta packed objects by
-inflating their zlib-compressed payloads.
+This file validates PACK headers, decodes packed object entries, and resolves
+offset and reference delta chains.
 */
 package git
 
@@ -25,12 +25,16 @@ const (
 	packTypeTag      = 4
 	packTypeOfsDelta = 6
 	packTypeRefDelta = 7
+
+	maxDeltaDepth = 64
 )
 
 type packEntry struct {
-	typ  byte
-	size uint64
-	data []byte
+	typ        byte
+	size       uint64
+	data       []byte
+	baseOffset int64
+	baseOID    ObjectID
 }
 
 // Parses the fixed 12-byte PACK header.
@@ -74,6 +78,26 @@ func readPackEntryHeader(r *bufio.Reader) (byte, uint64, error) {
 	return typ, size, nil
 }
 
+// Parses an OFS_DELTA relative base offset from r.
+func readPackOfsDeltaOffset(r *bufio.Reader) (uint64, error) {
+	b, err := r.ReadByte()
+	if err != nil {
+		return 0, fmt.Errorf("%w: truncated delta base offset", ErrInvalidObject)
+	}
+	offset := uint64(b & 0x7f)
+	for b&0x80 != 0 {
+		b, err = r.ReadByte()
+		if err != nil {
+			return 0, fmt.Errorf("%w: truncated delta base offset", ErrInvalidObject)
+		}
+		if offset >= math.MaxUint64>>7 {
+			return 0, fmt.Errorf("%w: delta base offset overflow", ErrInvalidObject)
+		}
+		offset = ((offset + 1) << 7) | uint64(b&0x7f)
+	}
+	return offset, nil
+}
+
 // Reads one packed object entry at offset, returning its raw type and inflated data.
 func readPackEntryAt(file *os.File, packSize, offset int64, packPath string) (packEntry, error) {
 	if offset < packHeaderSize || offset >= packSize-packTrailerSize {
@@ -87,10 +111,26 @@ func readPackEntryAt(file *os.File, packSize, offset int64, packPath string) (pa
 		return packEntry{}, fmt.Errorf("pack %s offset %d: %w", packPath, offset, err)
 	}
 
+	entry := packEntry{typ: typ, size: size}
 	switch typ {
 	case packTypeCommit, packTypeTree, packTypeBlob, packTypeTag:
-	case packTypeOfsDelta, packTypeRefDelta:
-		return packEntry{}, fmt.Errorf("%w: pack %s offset %d: delta entries are not supported yet", ErrInvalidObject, packPath, offset)
+	case packTypeOfsDelta:
+		relative, err := readPackOfsDeltaOffset(reader)
+		if err != nil {
+			return packEntry{}, fmt.Errorf("pack %s offset %d: %w", packPath, offset, err)
+		}
+		if relative == 0 || relative > uint64(offset) {
+			return packEntry{}, fmt.Errorf("%w: pack %s offset %d: invalid delta base offset", ErrInvalidObject, packPath, offset)
+		}
+		baseOffset := offset - int64(relative)
+		if baseOffset < packHeaderSize || baseOffset >= offset {
+			return packEntry{}, fmt.Errorf("%w: pack %s offset %d: invalid delta base offset", ErrInvalidObject, packPath, offset)
+		}
+		entry.baseOffset = baseOffset
+	case packTypeRefDelta:
+		if _, err := io.ReadFull(reader, entry.baseOID[:]); err != nil {
+			return packEntry{}, fmt.Errorf("%w: pack %s offset %d: truncated delta base object ID", ErrInvalidObject, packPath, offset)
+		}
 	default:
 		return packEntry{}, fmt.Errorf("%w: pack %s offset %d: unknown entry type %d", ErrInvalidObject, packPath, offset, typ)
 	}
@@ -114,12 +154,17 @@ func readPackEntryAt(file *os.File, packSize, offset int64, packPath string) (pa
 	if uint64(len(data)) != size {
 		return packEntry{}, fmt.Errorf("%w: pack %s offset %d: declared size %d does not match inflated size %d", ErrInvalidObject, packPath, offset, size, len(data))
 	}
+	entry.data = data
 
-	return packEntry{typ: typ, size: size, data: data}, nil
+	return entry, nil
 }
 
-// Reads and validates a non-delta packed object at offset in packPath.
-func readPackObject(packPath string, offset int64) (ObjectType, []byte, error) {
+// Reads and resolves a packed object at offset, recursively applying deltas.
+func readPackObjectAt(store *ObjectStore, packPath string, offset int64, depth int) (ObjectType, []byte, error) {
+	if depth > maxDeltaDepth {
+		return "", nil, fmt.Errorf("%w: pack %s offset %d: delta chain exceeds depth %d", ErrInvalidObject, packPath, offset, maxDeltaDepth)
+	}
+
 	file, err := os.Open(packPath)
 	if err != nil {
 		return "", nil, fmt.Errorf("open %s: %w", packPath, err)
@@ -147,18 +192,45 @@ func readPackObject(packPath string, offset int64) (ObjectType, []byte, error) {
 		return "", nil, err
 	}
 
-	var objectType ObjectType
 	switch entry.typ {
 	case packTypeCommit:
-		objectType = ObjectTypeCommit
+		return ObjectTypeCommit, entry.data, nil
 	case packTypeTree:
-		objectType = ObjectTypeTree
+		return ObjectTypeTree, entry.data, nil
 	case packTypeBlob:
-		objectType = ObjectTypeBlob
+		return ObjectTypeBlob, entry.data, nil
 	case packTypeTag:
-		objectType = ObjectTypeTag
+		return ObjectTypeTag, entry.data, nil
+	}
+
+	var baseType ObjectType
+	var baseData []byte
+	switch entry.typ {
+	case packTypeOfsDelta:
+		baseType, baseData, err = readPackObjectAt(store, packPath, entry.baseOffset, depth+1)
+		if err != nil {
+			return "", nil, err
+		}
+	case packTypeRefDelta:
+		if store == nil {
+			return "", nil, fmt.Errorf("%w: pack %s offset %d: no object store for reference delta", ErrInvalidObject, packPath, offset)
+		}
+		baseType, baseData, err = store.readObjectDepth(entry.baseOID, depth+1)
+		if err != nil {
+			return "", nil, err
+		}
 	default:
 		return "", nil, fmt.Errorf("%w: pack %s offset %d: unsupported entry type %d", ErrInvalidObject, packPath, offset, entry.typ)
 	}
-	return objectType, entry.data, nil
+
+	payload, err := applyDelta(baseData, entry.data)
+	if err != nil {
+		return "", nil, fmt.Errorf("pack %s offset %d: %w", packPath, offset, err)
+	}
+	return baseType, payload, nil
+}
+
+// Reads a packed object at offset, resolving offset and reference deltas.
+func readPackObject(packPath string, offset int64) (ObjectType, []byte, error) {
+	return readPackObjectAt(nil, packPath, offset, 0)
 }

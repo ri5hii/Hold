@@ -5,6 +5,7 @@ differential checks against git status --porcelain=v2.
 package status
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -206,6 +207,37 @@ func TestReadStatusMixedDifferentialWithGit(t *testing.T) {
 	status := assertStatusMatchesGit(t, repo)
 	if !status.Dirty {
 		t.Fatal("dirty repository reported Dirty = false")
+	}
+}
+
+// Compares combined status against git status for a repository whose objects are packed.
+func TestReadStatusPackedDifferentialWithGit(t *testing.T) {
+	requireGit(t)
+
+	repo := t.TempDir()
+	runGit(t, repo, "init", "-q")
+	runGit(t, repo, "config", "user.email", "hold@example.com")
+	runGit(t, repo, "config", "user.name", "Hold Test")
+	for i := 0; i < 3; i++ {
+		var content strings.Builder
+		for line := 0; line < 100; line++ {
+			fmt.Fprintf(&content, "line %d repeated payload for delta packing %d\n", line, i)
+		}
+		writeStatusFile(t, filepath.Join(repo, "file.txt"), content.String())
+		runGit(t, repo, "add", "file.txt")
+		runGit(t, repo, "commit", "-q", "-m", fmt.Sprintf("version %d", i))
+	}
+	runGit(t, repo, "repack", "-adfq", "--window=10", "--depth=50")
+	runGit(t, repo, "prune-packed", "-q")
+
+	writeStatusFile(t, filepath.Join(repo, "file.txt"), "staged change\n")
+	runGit(t, repo, "add", "file.txt")
+	writeStatusFile(t, filepath.Join(repo, "file.txt"), "worktree change\n")
+	writeStatusFile(t, filepath.Join(repo, "untracked.txt"), "new\n")
+
+	status := assertStatusMatchesGit(t, repo)
+	if !status.Dirty {
+		t.Fatal("packed dirty repository reported Dirty = false")
 	}
 }
 
