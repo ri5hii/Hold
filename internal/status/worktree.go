@@ -21,6 +21,7 @@ import (
 type UnstagedChangeKind string
 
 const (
+	UnstagedAdded       UnstagedChangeKind = "added"
 	UnstagedModified    UnstagedChangeKind = "modified"
 	UnstagedDeleted     UnstagedChangeKind = "deleted"
 	UnstagedTypeChanged UnstagedChangeKind = "type_changed"
@@ -70,6 +71,10 @@ func CompareWorkingTree(root string, index git.Index) ([]UnstagedChange, error) 
 		if stage != 0 {
 			continue
 		}
+		// assume-unchanged and skip-worktree intentionally hide working-tree differences.
+		if entry.AssumeUnchanged() || entry.SkipWorktree() {
+			continue
+		}
 
 		path := filepath.Join(root, filepath.FromSlash(entry.Path))
 		info, err := os.Lstat(path)
@@ -117,6 +122,12 @@ func CompareWorkingTree(root string, index git.Index) ([]UnstagedChange, error) 
 			IndexOID:     git.ObjectID(entry.SHA1),
 			WorktreeMode: worktreeMode,
 			WorktreeOID:  worktreeOID,
+		}
+		if entry.IntentToAdd() {
+			// Git reports intent-to-add paths as newly added in the worktree.
+			change.Kind = UnstagedAdded
+			changes = append(changes, change)
+			continue
 		}
 		switch {
 		case entry.Mode&modeTypeMask != worktreeMode&modeTypeMask:

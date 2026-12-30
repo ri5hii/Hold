@@ -51,6 +51,10 @@ func compareStaged(head []FlatTreeEntry, index Index) (StagedChanges, error) {
 	staged := make(map[string][4]*IndexEntry)
 	for i := range index.Entries {
 		entry := index.Entries[i]
+		// Intent-to-add entries are placeholders that Git omits from staged state.
+		if entry.IntentToAdd() {
+			continue
+		}
 		stage := (entry.Flags >> 12) & 0x3
 		byStage, ok := staged[entry.Path]
 		if !ok {
@@ -167,7 +171,11 @@ func ReadStagedChanges(info Info) (StagedChanges, error) {
 	} else if err != nil {
 		return StagedChanges{}, err
 	}
+	return ReadStagedChangesFromIndex(info, index)
+}
 
+// Derives staged changes and conflicts from an already parsed index and HEAD tree.
+func ReadStagedChangesFromIndex(info Info, index Index) (StagedChanges, error) {
 	store := NewObjectStore(info.CommonDir)
 	head, err := ReadHead(info.GitDir)
 	if err != nil {

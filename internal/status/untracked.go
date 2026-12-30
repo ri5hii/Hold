@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"github.com/ri5hii/hold/internal/git"
 )
@@ -30,11 +31,23 @@ func ReadUntrackedPaths(info git.Info) ([]string, error) {
 		return nil, err
 	}
 
-	return findUntracked(info.Root, info.CommonDir, index)
+	return findUntrackedFor(info, index)
 }
 
 // Walks root with the given index and returns untracked paths.
 func findUntracked(root, commonDir string, index git.Index) ([]string, error) {
+	info := git.Info{Root: root, GitDir: commonDir, CommonDir: commonDir}
+	return findUntrackedFor(info, index)
+}
+
+// Walks a non-bare repository with config and layered ignore files.
+func findUntrackedFor(info git.Info, index git.Index) ([]string, error) {
+	if info.Bare {
+		return nil, nil
+	}
+	root := info.Root
+	commonDir := info.CommonDir
+
 	tracked := make(map[string]bool, len(index.Entries))
 	gitlinks := make(map[string]bool)
 	for _, entry := range index.Entries {
@@ -46,6 +59,24 @@ func findUntracked(root, commonDir string, index git.Index) ([]string, error) {
 
 	matcher := NewIgnoreMatcher()
 	if commonDir != "" {
+		cfg, err := git.ReadConfigFor(info)
+		if err != nil {
+			return nil, err
+		}
+		// core.excludesFile has the lowest precedence among ignore sources.
+		if excludesFile, ok := cfg.Get("core", "", "excludesFile"); ok && excludesFile != "" {
+			excludePath, err := resolveExcludesFile(excludesFile, root)
+			if err != nil {
+				return nil, err
+			}
+			data, err := os.ReadFile(excludePath)
+			if err == nil {
+				matcher.AddPatterns("", data)
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return nil, fmt.Errorf("read %s: %w", excludePath, err)
+			}
+		}
+
 		excludePath := filepath.Join(commonDir, "info", "exclude")
 		data, err := os.ReadFile(excludePath)
 		if err == nil {
@@ -125,4 +156,22 @@ func findUntracked(root, commonDir string, index git.Index) ([]string, error) {
 func hasGitEntry(dir string) bool {
 	_, err := os.Lstat(filepath.Join(dir, ".git"))
 	return err == nil
+}
+
+// Expands ~ and resolves a relative core.excludesFile path under root.
+func resolveExcludesFile(value, root string) (string, error) {
+	if value == "~" || strings.HasPrefix(value, "~/") {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", fmt.Errorf("resolve %q: %w", value, err)
+		}
+		if value == "~" {
+			return home, nil
+		}
+		return filepath.Join(home, filepath.FromSlash(strings.TrimPrefix(value, "~/"))), nil
+	}
+	if !filepath.IsAbs(value) {
+		return filepath.Join(root, value), nil
+	}
+	return value, nil
 }

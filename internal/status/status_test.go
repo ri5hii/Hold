@@ -83,6 +83,8 @@ func stagedKindFromGit(t *testing.T, status byte) git.StagedChangeKind {
 func unstagedKindFromGit(t *testing.T, status byte) UnstagedChangeKind {
 	t.Helper()
 	switch status {
+	case 'A':
+		return UnstagedAdded
 	case 'M':
 		return UnstagedModified
 	case 'D':
@@ -238,6 +240,95 @@ func TestReadStatusPackedDifferentialWithGit(t *testing.T) {
 	status := assertStatusMatchesGit(t, repo)
 	if !status.Dirty {
 		t.Fatal("packed dirty repository reported Dirty = false")
+	}
+}
+
+// Compares skip-worktree, assume-unchanged, and intent-to-add handling with git status.
+func TestReadStatusIndexFlagsDifferentialWithGit(t *testing.T) {
+	requireGit(t)
+
+	repo := t.TempDir()
+	runGit(t, repo, "init", "-q", "-b", "main")
+	runGit(t, repo, "config", "user.email", "hold@example.com")
+	runGit(t, repo, "config", "user.name", "Hold Test")
+
+	for _, name := range []string{
+		"normal.txt", "skip-mod.txt", "skip-del.txt", "skip-staged.txt",
+		"assume-mod.txt", "assume-del.txt", "da.txt",
+	} {
+		writeStatusFile(t, filepath.Join(repo, name), "base\n")
+	}
+	writeStatusFile(t, filepath.Join(repo, ".gitignore"), "ignored-intent.txt\n")
+	runGit(t, repo, "add", ".")
+	runGit(t, repo, "commit", "-q", "-m", "base")
+
+	writeStatusFile(t, filepath.Join(repo, "normal.txt"), "changed\n")
+
+	writeStatusFile(t, filepath.Join(repo, "skip-mod.txt"), "changed\n")
+	runGit(t, repo, "update-index", "--skip-worktree", "skip-mod.txt")
+	if err := os.Remove(filepath.Join(repo, "skip-del.txt")); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, repo, "update-index", "--skip-worktree", "skip-del.txt")
+	writeStatusFile(t, filepath.Join(repo, "skip-staged.txt"), "staged\n")
+	runGit(t, repo, "add", "skip-staged.txt")
+	runGit(t, repo, "update-index", "--skip-worktree", "skip-staged.txt")
+
+	writeStatusFile(t, filepath.Join(repo, "assume-mod.txt"), "changed\n")
+	runGit(t, repo, "update-index", "--assume-unchanged", "assume-mod.txt")
+	if err := os.Remove(filepath.Join(repo, "assume-del.txt")); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, repo, "update-index", "--assume-unchanged", "assume-del.txt")
+
+	writeStatusFile(t, filepath.Join(repo, "ita-new.txt"), "new\n")
+	runGit(t, repo, "add", "-N", "ita-new.txt")
+	writeStatusFile(t, filepath.Join(repo, "ita-deleted.txt"), "new\n")
+	runGit(t, repo, "add", "-N", "ita-deleted.txt")
+	if err := os.Remove(filepath.Join(repo, "ita-deleted.txt")); err != nil {
+		t.Fatal(err)
+	}
+
+	// Intent-to-add plus staged removal shows staged D and unstaged A together.
+	runGit(t, repo, "rm", "-q", "--cached", "da.txt")
+	runGit(t, repo, "add", "-N", "da.txt")
+
+	status := assertStatusMatchesGit(t, repo)
+	if !status.Dirty {
+		t.Fatal("dirty repository reported Dirty = false")
+	}
+}
+
+// Compares core.excludesFile layering and precedence with git status.
+func TestReadStatusCoreExcludesFileDifferentialWithGit(t *testing.T) {
+	requireGit(t)
+
+	repo := t.TempDir()
+	runGit(t, repo, "init", "-q", "-b", "main")
+	runGit(t, repo, "config", "user.email", "hold@example.com")
+	runGit(t, repo, "config", "user.name", "Hold Test")
+	runGit(t, repo, "config", "core.excludesFile", ".git/hold-excludes")
+
+	writeStatusFile(t, filepath.Join(repo, ".git", "hold-excludes"),
+		"*.excluded\nfrom-excludes.txt\nfrom-info.txt\nfrom-gitignore.txt\n")
+	writeStatusFile(t, filepath.Join(repo, ".git", "info", "exclude"),
+		"!from-info.txt\n!from-gitignore.txt\n")
+	writeStatusFile(t, filepath.Join(repo, ".gitignore"),
+		"!from-gitignore.txt\n*.ignored\n")
+	writeStatusFile(t, filepath.Join(repo, "tracked.txt"), "tracked\n")
+	runGit(t, repo, "add", "tracked.txt", ".gitignore")
+	runGit(t, repo, "commit", "-q", "-m", "base")
+
+	writeStatusFile(t, filepath.Join(repo, "untracked.txt"), "keep\n")
+	writeStatusFile(t, filepath.Join(repo, "ignored.ignored"), "ignored\n")
+	writeStatusFile(t, filepath.Join(repo, "file.excluded"), "ignored\n")
+	writeStatusFile(t, filepath.Join(repo, "from-excludes.txt"), "re-included\n")
+	writeStatusFile(t, filepath.Join(repo, "from-info.txt"), "re-included\n")
+	writeStatusFile(t, filepath.Join(repo, "from-gitignore.txt"), "re-included\n")
+
+	status := assertStatusMatchesGit(t, repo)
+	if !status.Dirty {
+		t.Fatal("dirty repository reported Dirty = false")
 	}
 }
 

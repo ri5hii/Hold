@@ -28,8 +28,9 @@ const (
 )
 
 const (
-	entryFlagExtended    = 0x4000
-	entryFlagNameLenMask = 0x0fff
+	entryFlagAssumeUnchanged = 0x8000
+	entryFlagExtended        = 0x4000
+	entryFlagNameLenMask     = 0x0fff
 
 	entryExtFlagIntentToAdd  = 0x2000
 	entryExtFlagSkipWorktree = 0x4000
@@ -65,6 +66,21 @@ type IndexEntry struct {
 type IndexExtension struct {
 	Signature string
 	Data      []byte
+}
+
+// Reports whether the entry carries the assume-unchanged flag.
+func (e IndexEntry) AssumeUnchanged() bool {
+	return e.Flags&entryFlagAssumeUnchanged != 0
+}
+
+// Reports whether the entry is an intent-to-add placeholder.
+func (e IndexEntry) IntentToAdd() bool {
+	return e.ExtendedFlags&entryExtFlagIntentToAdd != 0
+}
+
+// Reports whether the entry is marked skip-worktree.
+func (e IndexEntry) SkipWorktree() bool {
+	return e.ExtendedFlags&entryExtFlagSkipWorktree != 0
 }
 
 // ReadIndex loads and parses <gitDir>/index. Missing files return os.ErrNotExist.
