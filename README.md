@@ -7,8 +7,9 @@ stashes, branches and more. No network, no daemons required.
 
 ## Status
 
-Early development. v0.0.5 is the first complete CLI release; TUI and web UI
-come later.
+Early development. The current target is **v0.1.0** (core); the server lands in
+v0.2.0 and the first complete CLI — including CI/CD and release tooling — in
+v0.3.0. The TUI is planned for v0.4.0; a web UI comes later.
 
 ## Architecture
 
@@ -33,19 +34,22 @@ hold serve                        # local HTTP API backend
 ## CLI
 
 ```
-hold add [path]                      # walk up to the nearest repo; confirm when no path is given
+hold add [path]                       # no path: walk up from cwd; path: must be a repo root; always confirms
 hold rm <name> [--id <id>|--path <p>] # duplicate names → numbered path picker
 hold ls [repo] [--all]                # drill-down: repo → branch → commits (paginated)
 hold status [repo] [filters]          # filtered repo list, or file changes for one repo
-hold serve                           # run the backend in the foreground
-hold server status|stop|logs         # manage the auto-spawned backend
+hold serve                            # run the backend in the foreground
+hold server status|stop|logs          # manage the auto-spawned backend
 ```
 
-Global flags: `--json`, `--no-input`, `--addr`, `--config`.
+Global flags: `--json`, `--no-input`, `--yes`, `--addr`, `--config`.
 
-- `add` resolves the nearest `.git` (directory, worktree `.git` file, or bare
-  repo) and tracks the repository root. Already-tracked paths are a notice,
-  not an error.
+- `add` with no path walks up from the current directory to the nearest
+  repository. `add <path>` is strict: the path must itself be a repository
+  root (`.git` directory, worktree `.git` file, or bare repo). Both forms
+  confirm before adding; `--yes` skips the prompt for non-interactive use.
+- `rm` untracks by display name; when names collide it lists the matching
+  paths and asks for an index. A path or ID flag disambiguates non-interactively.
 - `ls` navigates with index inputs (`1`, `2`, …), `b` to go back and `q` to
   quit. Commits are paginated 20 per page. `--all` adds remote-tracking
   branches to the branch list.
@@ -63,7 +67,7 @@ Global flags: `--json`, `--no-input`, `--addr`, `--config`.
 |--------|-------|-------------|
 | GET | `/api/health` | Backend liveness |
 | GET | `/api/repos` | List tracked repos with snapshots |
-| POST | `/api/repos` | Track a repo by path |
+| POST | `/api/repos` | Track a repo root by canonical path |
 | DELETE | `/api/repos/{id}` | Untrack a repo |
 | GET | `/api/repos/{id}` | Repo detail |
 | GET | `/api/repos/{id}/branches` | Branch list |
@@ -94,11 +98,10 @@ created with git, and Hold's output is compared against
 
 | Version | Scope |
 |---------|-------|
-| v0.0.1 | Server skeleton: config, registry, health/repos API, CLI `add`/`ls`/`rm`, auto-spawn |
-| v0.0.2 | Parser: gitdir discovery, refs, config, branch/upstream/HEAD snapshots |
-| v0.0.3 | Index, HEAD tree and working tree → dirty breakdown and conflicts |
-| v0.0.4 | Object database and commit graph → ahead/behind, stash, op markers; interactive drill-down |
-| v0.0.5 | Differential test suite, edge-case hardening, CI/CD, release artifacts, Docker image |
+| v0.1.0 | Core: config, custom `.git` parser (gitdir, refs, index, working tree, object DB, graph), `scan`, `registry`; unit and differential tests |
+| v0.2.0 | Server: HTTP API over the core (health, repos, branches, commits, changes) |
+| v0.3.0 | CLI + release engineering: all commands, prompts, auto-spawn, table/JSON output, GitHub Actions CI/CD, cross-compiled binaries, checksums, Docker image |
+| v0.4.0 | TUI (`hold` with no command) over the same HTTP API |
 
 ## Development
 
@@ -114,8 +117,7 @@ go vet ./...
 
 ## CI/CD
 
-GitHub Actions. CI on pull requests runs formatting checks, vet, lint, tests
-(with race detector) and a build. Release on `v*` tags cross-compiles the
-binary matrix, publishes checksums and a GitHub Release, and pushes a
-container image to GHCR. Docker demonstration details are still being
-decided.
+Lands at the end of v0.3.0. GitHub Actions: CI on pull requests runs formatting
+checks, vet, lint, tests (with race detector) and a build. Release on `v*` tags
+cross-compiles the binary matrix, publishes checksums and a GitHub Release,
+and pushes a container image to GHCR.
