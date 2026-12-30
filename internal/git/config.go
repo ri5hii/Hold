@@ -244,3 +244,56 @@ func (c GitConfig) Upstream(branch string) (string, string, bool) {
 
 	return remote, merge, true
 }
+
+// Returns the local tracking ref for branch, mapped through remote fetch refspecs.
+func (c GitConfig) UpstreamRef(branch string) (string, bool) {
+	remote, merge, ok := c.Upstream(branch)
+	if !ok {
+		return "", false
+	}
+	if remote == "." {
+		return merge, true
+	}
+	return c.MapFetchRefspec(remote, merge)
+}
+
+// Maps a remote ref through remote.<remote>.fetch to its local tracking ref.
+func (c GitConfig) MapFetchRefspec(remote, src string) (string, bool) {
+	for _, spec := range c.GetAll("remote", remote, "fetch") {
+		if mapped, ok := applyFetchRefspec(spec, src); ok {
+			return mapped, true
+		}
+	}
+	return "", false
+}
+
+// Applies one fetch refspec to src, supporting a single wildcard on each side.
+func applyFetchRefspec(spec, src string) (string, bool) {
+	spec = strings.TrimPrefix(spec, "+")
+	if spec == "" || strings.HasPrefix(spec, "^") {
+		return "", false
+	}
+	srcSpec, dstSpec, ok := strings.Cut(spec, ":")
+	if !ok || srcSpec == "" || dstSpec == "" {
+		return "", false
+	}
+
+	if strings.Contains(srcSpec, "*") || strings.Contains(dstSpec, "*") {
+		if strings.Count(srcSpec, "*") != 1 || strings.Count(dstSpec, "*") != 1 {
+			return "", false
+		}
+		srcPrefix, srcSuffix, _ := strings.Cut(srcSpec, "*")
+		dstPrefix, dstSuffix, _ := strings.Cut(dstSpec, "*")
+		if len(src) < len(srcPrefix)+len(srcSuffix) ||
+			!strings.HasPrefix(src, srcPrefix) || !strings.HasSuffix(src, srcSuffix) {
+			return "", false
+		}
+		wildcard := src[len(srcPrefix) : len(src)-len(srcSuffix)]
+		return dstPrefix + wildcard + dstSuffix, true
+	}
+
+	if src != srcSpec {
+		return "", false
+	}
+	return dstSpec, true
+}

@@ -223,3 +223,85 @@ func TestGitConfigUpstream(t *testing.T) {
 		}
 	})
 }
+
+// Checks fetch refspec mapping and upstream ref resolution.
+func TestGitConfigFetchRefspec(t *testing.T) {
+	commonDir := t.TempDir()
+	writeFile(t, filepath.Join(commonDir, "config"), `
+[remote "origin"]
+	fetch = +refs/heads/*:refs/remotes/origin/*
+[remote "exact"]
+	fetch = refs/heads/main:refs/remotes/exact/trunk
+	fetch = ^refs/heads/secret
+[remote "broken"]
+	fetch = refs/heads/*:refs/remotes/broken/main
+	fetch = malformed
+[branch "main"]
+	remote = origin
+	merge = refs/heads/main
+[branch "feature/x"]
+	remote = origin
+	merge = refs/heads/feature/x
+[branch "exact"]
+	remote = exact
+	merge = refs/heads/main
+[branch "untracked"]
+	remote = exact
+	merge = refs/heads/other
+[branch "local"]
+	remote = .
+	merge = refs/heads/main
+[branch "nomap"]
+	remote = broken
+	merge = refs/heads/main
+`)
+
+	cfg, err := ReadConfig(commonDir)
+	if err != nil {
+		t.Fatalf("ReadConfig() error = %v", err)
+	}
+
+	tests := []struct {
+		branch string
+		want   string
+		wantOK bool
+	}{
+		{branch: "main", want: "refs/remotes/origin/main", wantOK: true},
+		{branch: "feature/x", want: "refs/remotes/origin/feature/x", wantOK: true},
+		{branch: "exact", want: "refs/remotes/exact/trunk", wantOK: true},
+		{branch: "untracked", wantOK: false},
+		{branch: "local", want: "refs/heads/main", wantOK: true},
+		{branch: "nomap", wantOK: false},
+		{branch: "missing", wantOK: false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.branch, func(t *testing.T) {
+			got, ok := cfg.UpstreamRef(tc.branch)
+			if ok != tc.wantOK || got != tc.want {
+				t.Fatalf("UpstreamRef(%q) = (%q, %v), want (%q, %v)", tc.branch, got, ok, tc.want, tc.wantOK)
+			}
+		})
+	}
+
+	t.Run("map direct", func(t *testing.T) {
+		tests := []struct {
+			remote string
+			src    string
+			want   string
+			ok     bool
+		}{
+			{remote: "origin", src: "refs/heads/a/b", want: "refs/remotes/origin/a/b", ok: true},
+			{remote: "origin", src: "refs/tags/v1", ok: false},
+			{remote: "exact", src: "refs/heads/main", want: "refs/remotes/exact/trunk", ok: true},
+			{remote: "exact", src: "refs/tags/main", ok: false},
+			{remote: "broken", src: "refs/heads/main", ok: false},
+			{remote: "unknown", src: "refs/heads/main", ok: false},
+		}
+		for _, tc := range tests {
+			got, ok := cfg.MapFetchRefspec(tc.remote, tc.src)
+			if ok != tc.ok || got != tc.want {
+				t.Fatalf("MapFetchRefspec(%q, %q) = (%q, %v), want (%q, %v)", tc.remote, tc.src, got, ok, tc.want, tc.ok)
+			}
+		}
+	})
+}
